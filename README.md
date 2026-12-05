@@ -38,6 +38,8 @@ Language support for [Directivefile](https://github.com/directivefile) configura
 
 ```json
 "[directivefile]": {
+  "files.eol": "\n",
+  "files.encoding": "utf8",
   "editor.defaultFormatter": "directivefile.df",
   "editor.formatOnSave": true
 }
