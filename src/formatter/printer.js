@@ -12,7 +12,16 @@
 
 import { builders } from "prettier/doc";
 
-const { align, fill, indent, line, hardline, ifBreak, lineSuffix } = builders;
+const {
+  align,
+  dedentToRoot,
+  fill,
+  indent,
+  line,
+  hardline,
+  ifBreak,
+  lineSuffix,
+} = builders;
 
 /**
  * @typedef {Object} Token  a value returned by tokenize()
@@ -423,40 +432,49 @@ function gapDoc(forced) {
 }
 
 function printDirective(node, maxBlankLines, alignTo) {
-  const parts = [];
-  const pad =
-    alignTo !== null && alignTo > node.name.text.length ? " ".repeat(alignTo - node.name.text.length) : "";
-
-  if (pad !== "" && node.params.length > 0 && !node.params[0].breakBefore) {
-    // Glue the padding and the first parameter to the name: an aligned gap must
-    // not offer a line break, or the padding would end up in front of a
-    // backslash and L11 would break.
-    parts.push(`${node.name.text}${pad} ${node.params[0].token.text}`);
-    for (let index = 1; index < node.params.length; index += 1) {
-      const param = node.params[index];
-      parts.push(gapDoc(param.breakBefore), param.token.text);
-    }
-  } else {
-    parts.push(node.name.text);
-    for (const param of node.params) {
-      parts.push(gapDoc(param.breakBefore), param.token.text);
-    }
-  }
-  const head = fill(parts);
   // A continued line starts where this directive's first parameter would start.
   // For `cmd \` that is the backslash column, for a padded row it is the
   // group's column — both fall out of the same number.
   const column = Math.max(alignTo ?? 0, node.name.text.length) + 1;
-
   const doc = [];
-  if (node.block !== null && node.block.openBraceBreakBefore) {
-    // `cmd p \` newline `{` is the only legal way to keep the brace on its own
-    // line, and it is what the source did. The brace sits at the directive's own
-    // level so the body below it still reads as one level deeper.
-    doc.push(align(column, head), gapDoc(true), "{");
+  const backtickIndex = node.params.findIndex(isLineStartingBacktick);
+
+  if (backtickIndex === -1) {
+    const head = fill(headParts(node, node.params, alignTo));
+    if (node.block !== null && node.block.openBraceBreakBefore) {
+      // `cmd p \` newline `{` is the only legal way to keep the brace on its own
+      // line, and it is what the source did. The brace sits at the directive's own
+      // level so the body below it still reads as one level deeper.
+      doc.push(align(column, head), gapDoc(true), "{");
+    } else {
+      doc.push(align(column, head));
+      if (node.block !== null) doc.push(" {");
+    }
   } else {
-    doc.push(align(column, head));
-    if (node.block !== null) doc.push(" {");
+    const special = node.params[backtickIndex];
+    const prefix = node.params.slice(0, backtickIndex);
+    const suffix = node.params.slice(backtickIndex + 1);
+
+    // L11: a multiline backtick starts at the physical line start, not at the
+    // parameter column. Its own newlines are kept verbatim; only the opening
+    // backtick's position is layout. The hardline must sit inside
+    // dedentToRoot: a line's indentation is fixed when its break is printed.
+    doc.push(
+      align(column, fill(headParts(node, prefix, alignTo))),
+      " \\",
+      dedentToRoot([hardline, special.token.text]),
+    );
+
+    if (suffix.length > 0) {
+      // L11: after a block-like backtick, parameters restart at the name column.
+      doc.push(" \\", hardline, fill(paramParts(suffix)));
+    }
+
+    if (node.block !== null && node.block.openBraceBreakBefore) {
+      doc.push(gapDoc(true), "{");
+    } else if (node.block !== null) {
+      doc.push(" {");
+    }
   }
 
   if (node.trailingComment !== null) {
@@ -476,4 +494,49 @@ function printDirective(node, maxBlankLines, alignTo) {
   }
 
   return doc;
+}
+
+// A multiline backtick is forced onto its own line (its verbatim body makes
+// inline layout meaningless); a single-line one is special only when the source
+// already put it after a continuation.
+function isLineStartingBacktick(param) {
+  return (
+    param.token.name === "BACKTICK_QUOTED_TOKEN" &&
+    (param.breakBefore || param.token.text.includes("\n"))
+  );
+}
+
+function headParts(node, params, alignTo) {
+  const parts = [];
+  const pad =
+    alignTo !== null && alignTo > node.name.text.length
+      ? " ".repeat(alignTo - node.name.text.length)
+      : "";
+
+  if (pad !== "" && params.length > 0 && !params[0].breakBefore) {
+    // Glue the padding and the first parameter to the name: an aligned gap must
+    // not offer a line break, or the padding would end up in front of a
+    // backslash and L11 would break.
+    parts.push(`${node.name.text}${pad} ${params[0].token.text}`);
+    for (let index = 1; index < params.length; index += 1) {
+      const param = params[index];
+      parts.push(gapDoc(param.breakBefore), param.token.text);
+    }
+  } else {
+    parts.push(node.name.text);
+    for (const param of params) {
+      parts.push(gapDoc(param.breakBefore), param.token.text);
+    }
+  }
+
+  return parts;
+}
+
+function paramParts(params) {
+  const parts = [params[0].token.text];
+  for (let index = 1; index < params.length; index += 1) {
+    const param = params[index];
+    parts.push(gapDoc(param.breakBefore), param.token.text);
+  }
+  return parts;
 }
