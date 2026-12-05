@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.0.9 - 2026-12-06
+
+- **Formatting**: Multiline backtick parameters now start at column 0. Parameters following the closing backtick resume at the directive name's column.
+
 ## v0.0.8 - 2026-11-21
 
 The First Public Version.
